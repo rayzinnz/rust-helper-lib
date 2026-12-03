@@ -1,5 +1,22 @@
 ﻿use std::{fs, path::PathBuf};
 
+
+/// gets a path to the config folder for the app. e.g. ~/.config/app_name
+/// ```rust
+/// let config_dir = get_and_make_config_dir(app_name!());
+/// ```
+/// app_name! is a macro to get the app_name of the calling application
+pub fn get_and_make_config_dir(app_name: &str) -> Result<PathBuf, Box<dyn std::error::Error>> {
+    match dirs::config_dir() {
+        Some(config_dir) => {
+		    let app_config_path = config_dir.join(app_name);
+            fs::create_dir_all(&app_config_path)?;
+            Ok(app_config_path)
+        },
+        None => Err("Could not resolve config dir".into())
+    }
+}
+
 /// gets a full path to the config.toml. e.g.
 /// ```rust
 /// let config_path = get_config_path(app_name!());
@@ -22,14 +39,8 @@ pub fn get_config_path(app_name: &str) -> Result<PathBuf, Box<dyn std::error::Er
 	}
 
 	//3. config dir is otherwise the default
-    match dirs::config_dir() {
-        Some(config_dir) => {
-		    let app_config_path = config_dir.join(app_name);
-            fs::create_dir_all(&app_config_path)?;
-            Ok(app_config_path.join("config.toml"))
-        },
-        None => Err("Could not resolve config dir".into())
-    }
+	let app_config_path = get_and_make_config_dir(app_name)?;
+	Ok(app_config_path.join("config.toml"))
 }
 
 ///loads the standard config.toml path into a struct.
