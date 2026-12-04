@@ -10,7 +10,9 @@ pub fn get_and_make_config_dir(app_name: &str) -> Result<PathBuf, Box<dyn std::e
     match dirs::config_dir() {
         Some(config_dir) => {
 		    let app_config_path = config_dir.join(app_name);
-            fs::create_dir_all(&app_config_path)?;
+			if !app_config_path.exists() {
+            	fs::create_dir_all(&app_config_path)?;
+			}
             Ok(app_config_path)
         },
         None => Err("Could not resolve config dir".into())
