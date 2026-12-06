@@ -195,7 +195,7 @@ pub async fn execute_return_last_rowid(dbfilepath: &str, sql:&str) -> Result<i64
 }
 
 ///execute sql to dbfilepath, return last rowid. Can execute multiple statements within `sql` separated by ";"
-pub async fn execute_return_last_rowid_conn(conn: Connection, sql:&str) -> Result<i64, turso::Error> 
+pub async fn execute_return_last_rowid_conn(conn:&Connection, sql:&str) -> Result<i64, turso::Error> 
 {
 	conn.execute_batch(sql).await?;
 	Ok(conn.last_insert_rowid())
