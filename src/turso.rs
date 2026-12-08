@@ -3,19 +3,36 @@ use turso::{Builder, Connection, Row, Value};
 
 use crate::sql::maybe_decompress_blob;
 
+pub enum ConnectionType {
+	Path(String),
+	Connection(Connection),
+}
+
+pub async fn get_connection(dbfilepath: &str) -> Result<Connection, turso::Error> {
+	let db = Builder::new_local(dbfilepath)
+		.build()
+		.await?;
+	Ok(db.connect()?)
+}
+
 /// returns the first column of the first row to i64, or turso::Error if no rows or non-integer.
-pub async fn query_to_i64(dbfilepath: &str, sql:&str) -> Result<Option<i64>, turso::Error> {
-	let conn: Connection;
-	if dbfilepath.is_empty() {
-		let db = Builder::new_local(":memory:").build().await?;
-		conn = db.connect()?;
-	} else {
-		let db = Builder::new_local(dbfilepath)
-			.read_only(true)
-			.build()
-			.await?;
-		conn = db.connect()?;
-	}
+pub async fn query_to_i64(connection_type: &ConnectionType, sql:&str) -> Result<Option<i64>, turso::Error> {
+	let conn: &Connection =
+		match connection_type {
+			ConnectionType::Path(path) => {
+				if path.is_empty() {
+					let db = Builder::new_local(":memory:").build().await?;
+					&db.connect()?
+				} else {
+					let db = Builder::new_local(path)
+						.read_only(true)
+						.build()
+						.await?;
+					&db.connect()?
+				}
+			},
+			ConnectionType::Connection(conn) => conn
+		};
 
 	let mut rows = conn.query(sql, ()).await?;
 	// match rows.next().await? {
@@ -37,18 +54,23 @@ pub async fn query_to_i64(dbfilepath: &str, sql:&str) -> Result<Option<i64>, tur
 }
 
 /// returns the first column of the first row to String, or None if NULL. turso::Error on no rows
-pub async fn query_to_string(dbfilepath: &str, sql:&str) -> Result<Option<String>, turso::Error> {
-	let conn: Connection;
-	if dbfilepath.is_empty() {
-		let db = Builder::new_local(":memory:").build().await?;
-		conn = db.connect()?;
-	} else {
-		let db = Builder::new_local(dbfilepath)
-			.read_only(true)
-			.build()
-			.await?;
-		conn = db.connect()?;
-	}
+pub async fn query_to_string(connection_type: &ConnectionType, sql:&str) -> Result<Option<String>, turso::Error> {
+	let conn: &Connection =
+		match connection_type {
+			ConnectionType::Path(path) => {
+				if path.is_empty() {
+					let db = Builder::new_local(":memory:").build().await?;
+					&db.connect()?
+				} else {
+					let db = Builder::new_local(path)
+						.read_only(true)
+						.build()
+						.await?;
+					&db.connect()?
+				}
+			},
+			ConnectionType::Connection(conn) => conn
+		};
 
 	let mut rows = conn.query(sql, ()).await?;
 	match rows.next().await? {
@@ -64,21 +86,77 @@ pub async fn query_to_string(dbfilepath: &str, sql:&str) -> Result<Option<String
 	}
 }
 
-pub async fn query_single_row_to_tuple<T>(dbfilepath: &str, sql:&str) -> Result<T, turso::Error> 
+/// returns the first column of the first row to chrono::Datetime<Utc>, or None if NULL. turso::Error on no rows
+pub async fn query_to_datetime(connection_type: &ConnectionType, sql:&str) -> Result<Option<DateTime<Utc>>, turso::Error> {
+	let conn: &Connection =
+		match connection_type {
+			ConnectionType::Path(path) => {
+				if path.is_empty() {
+					let db = Builder::new_local(":memory:").build().await?;
+					&db.connect()?
+				} else {
+					let db = Builder::new_local(path)
+						.read_only(true)
+						.build()
+						.await?;
+					&db.connect()?
+				}
+			},
+			ConnectionType::Connection(conn) => conn
+		};
+
+	let mut rows = conn.query(sql, ()).await?;
+	match rows.next().await? {
+		//Some(row) => Ok(row.get_value(0)?.as_text().cloned()),
+		Some(row) => match row.get_value(0)? {
+			Value::Null => Ok(None),
+			Value::Integer(v) => match DateTime::from_timestamp_secs(v) {
+					Some(v) => Ok(Some(v)),
+					None => Err(turso::Error::ConversionFailure(format!("Converting {} to DateTime<Utc> failed.", v))),
+				},
+			Value::Text(v) => {
+					let mut rfc3339_str = v.clone();
+					//possible string values
+					if rfc3339_str.len() == 10 {
+						//yyyy-mm-dd
+						rfc3339_str.push_str(" 00:00:00Z");
+					} else {
+						//yyyy-mm-dd HH:mm:ss
+						rfc3339_str.push_str("Z");
+					}
+					match DateTime::parse_from_rfc3339(&rfc3339_str) {
+						Ok(v) => Ok(Some(v.to_utc())),
+						Err(e) => Err(turso::Error::ConversionFailure(format!("Converting '{}' to DateTime<Utc> failed: {}", v, e))),
+					}
+				},
+			Value::Real(_) => Err(turso::Error::ConversionFailure(format!("Conversion of float Julian day numbers to DateTime<Utc> is not supported."))),
+			_ => Err(turso::Error::ConversionFailure(format!("Converting to DateTime<Utc> failed."))),
+		},
+		None => Err(turso::Error::QueryReturnedNoRows)
+	}
+
+}
+
+pub async fn query_single_row_to_tuple<T>(connection_type: &ConnectionType, sql:&str) -> Result<T, turso::Error> 
 where
 	T: TryFromValues,
 {
-	let conn: Connection;
-	if dbfilepath.is_empty() {
-		let db = Builder::new_local(":memory:").build().await?;
-		conn = db.connect()?;
-	} else {
-		let db = Builder::new_local(dbfilepath)
-			.read_only(true)
-			.build()
-			.await?;
-		conn = db.connect()?;
-	}
+	let conn: &Connection =
+		match connection_type {
+			ConnectionType::Path(path) => {
+				if path.is_empty() {
+					let db = Builder::new_local(":memory:").build().await?;
+					&db.connect()?
+				} else {
+					let db = Builder::new_local(path)
+						.read_only(true)
+						.build()
+						.await?;
+					&db.connect()?
+				}
+			},
+			ConnectionType::Connection(conn) => conn
+		};
 
 	let mut stmt = conn.prepare(sql).await?;
 	let column_count = stmt.column_count();
@@ -88,10 +166,30 @@ where
 	Ok(T::try_from_values(values)?)
 }
 
-pub async fn query_to_tuples_conn<T>(conn:&Connection, sql:&str) -> Result<Vec<T>, turso::Error> 
+pub async fn query_to_tuples<T>(
+    connection_type: &ConnectionType,
+    sql: &str,
+) -> Result<Vec<T>, turso::Error>
 where
     T: TryFromValues,
 {
+	let conn: &Connection =
+		match connection_type {
+			ConnectionType::Path(path) => {
+				if path.is_empty() {
+					let db = Builder::new_local(":memory:").build().await?;
+					&db.connect()?
+				} else {
+					let db = Builder::new_local(path)
+						.read_only(true)
+						.build()
+						.await?;
+					&db.connect()?
+				}
+			},
+			ConnectionType::Connection(conn) => conn
+		};
+
 	let mut stmt = conn.prepare(sql).await?;
 	let column_count = stmt.column_count();
 	let mut rows_converted = Vec::new();
@@ -106,33 +204,11 @@ where
 	Ok(rows_converted)
 }
 
-pub async fn query_to_tuples<T>(
-    dbfilepath: &str,
-    sql: &str,
-) -> Result<Vec<T>, turso::Error>
-where
-    T: TryFromValues,
-{
-	let conn: Connection;
-	if dbfilepath.is_empty() {
-		let db = Builder::new_local(":memory:").build().await?;
-		conn = db.connect()?;
-	} else {
-		let db = Builder::new_local(dbfilepath)
-			.read_only(true)
-			.build()
-			.await?;
-		conn = db.connect()?;
-	}
-
-	Ok(query_to_tuples_conn(&conn, sql).await?)
-}
-
-pub async fn query_to_coltype<T>(dbfilepath: &str, sql:&str) -> Result<Vec<T>, turso::Error>
+pub async fn query_to_coltype<T>(connection_type: &ConnectionType, sql:&str) -> Result<Vec<T>, turso::Error>
 where
 	T: Clone + std::fmt::Debug + FromValue,
 {
-	let v = query_to_tuples::<(T,)>(dbfilepath, sql).await?;
+	let v = query_to_tuples::<(T,)>(connection_type, sql).await?;
 
 	let v2: Vec<T> = v.into_iter()
 		.map(|(x,)| x)
@@ -142,62 +218,70 @@ where
 }
 
 ///execute sql to dbfilepath, void return. Can execute multiple statements within `sql` separated by ";"
-pub async fn execute_batch(dbfilepath: &str, sql:&str) -> Result<(), turso::Error> 
+pub async fn execute_batch(connection_type: &ConnectionType, sql:&str) -> Result<(), turso::Error> 
 {
-	let conn: Connection;
-	if dbfilepath.is_empty() {
-		let db = Builder::new_local(":memory:").build().await?;
-		conn = db.connect()?;
-	} else {
-		let db = Builder::new_local(dbfilepath)
-			.build()
-			.await?;
-		conn = db.connect()?;
-	}
+	let conn: &Connection =
+		match connection_type {
+			ConnectionType::Path(path) => {
+				if path.is_empty() {
+					let db = Builder::new_local(":memory:").build().await?;
+					&db.connect()?
+				} else {
+					let db = Builder::new_local(path)
+						.build()
+						.await?;
+					&db.connect()?
+				}
+			},
+			ConnectionType::Connection(conn) => conn
+		};
 
 	conn.execute_batch(sql).await
 }
 
 ///execute sql to dbfilepath, return number of rows changed. Single statement only.
-pub async fn execute_return_changed_rows(dbfilepath: &str, sql:&str) -> Result<u64, turso::Error> 
+pub async fn execute_return_changed_rows(connection_type: &ConnectionType, sql:&str) -> Result<u64, turso::Error> 
 {
-	let conn: Connection;
-	if dbfilepath.is_empty() {
-		let db = Builder::new_local(":memory:").build().await?;
-		conn = db.connect()?;
-	} else {
-		let db = Builder::new_local(dbfilepath)
-			.build()
-			.await?;
-		conn = db.connect()?;
-	}
+	let conn: &Connection =
+		match connection_type {
+			ConnectionType::Path(path) => {
+				if path.is_empty() {
+					let db = Builder::new_local(":memory:").build().await?;
+					&db.connect()?
+				} else {
+					let db = Builder::new_local(path)
+						.build()
+						.await?;
+					&db.connect()?
+				}
+			},
+			ConnectionType::Connection(conn) => conn
+		};
 
 	conn.execute(sql, ()).await
 }
 
 ///execute sql to dbfilepath, return last rowid. Can execute multiple statements within `sql` separated by ";"
-pub async fn execute_return_last_rowid(dbfilepath: &str, sql:&str) -> Result<i64, turso::Error> 
+pub async fn execute_return_last_rowid(connection_type: &ConnectionType, sql:&str) -> Result<i64, turso::Error> 
 {
-	let conn: Connection;
-	if dbfilepath.is_empty() {
-		let db = Builder::new_local(":memory:").build().await?;
-		conn = db.connect()?;
-	} else {
-		let db = Builder::new_local(dbfilepath)
-			.build()
-			.await?;
-		conn = db.connect()?;
-	}
+	let conn: &Connection =
+		match connection_type {
+			ConnectionType::Path(path) => {
+				if path.is_empty() {
+					let db = Builder::new_local(":memory:").build().await?;
+					&db.connect()?
+				} else {
+					let db = Builder::new_local(path)
+						.build()
+						.await?;
+					&db.connect()?
+				}
+			},
+			ConnectionType::Connection(conn) => conn
+		};
 
 	conn.execute_batch(sql).await?;
 
-	Ok(conn.last_insert_rowid())
-}
-
-///execute sql to dbfilepath, return last rowid. Can execute multiple statements within `sql` separated by ";"
-pub async fn execute_return_last_rowid_conn(conn:&Connection, sql:&str) -> Result<i64, turso::Error> 
-{
-	conn.execute_batch(sql).await?;
 	Ok(conn.last_insert_rowid())
 }
 
@@ -284,11 +368,11 @@ impl FromValue for Vec<u8> {
 impl FromValue for DateTime<Utc> {
     fn from_value(v: Value) -> Result<Self, turso::Error> {
         match v {
-            Value::Integer(v) => match DateTime::from_timestamp_secs(v) {
+			Value::Integer(v) => match DateTime::from_timestamp_secs(v) {
 				Some(v) => Ok(v),
 				None => Err(turso::Error::ConversionFailure(format!("Converting {} to DateTime<Utc> failed.", v))),
 			},
-            Value::Text(v) => {
+			Value::Text(v) => {
 				let mut rfc3339_str = v.clone();
 				//possible string values
 				if rfc3339_str.len() == 10 {
@@ -303,8 +387,8 @@ impl FromValue for DateTime<Utc> {
 					Err(e) => Err(turso::Error::ConversionFailure(format!("Converting '{}' to DateTime<Utc> failed: {}", v, e))),
 				}
 			},
-            Value::Real(_) => Err(turso::Error::ConversionFailure(format!("Conversion of float Julian day numbers to DateTime<Utc> is not supported."))),
-            _ => Err(turso::Error::ConversionFailure(format!("Converting {:?} to DateTime<Utc> failed.", v))),
+			Value::Real(_) => Err(turso::Error::ConversionFailure(format!("Conversion of float Julian day numbers to DateTime<Utc> is not supported."))),
+			_ => Err(turso::Error::ConversionFailure(format!("Converting {:?} to DateTime<Utc> failed.", v))),
         }
     }
 }
@@ -361,7 +445,7 @@ fn row_to_values(row: &Row, column_count: usize) -> Vec<Value> {
 #[cfg(test)]
 mod tests {
 	use std::{fs, path::Path};
-	use chrono::{DateTime, Local, Timelike, Utc};
+	use chrono::{DateTime, Local, TimeZone, Timelike, Utc};
 
 	use crate::{db, db_nocomp, db_format_arg, db_format_arg_no_compression, sql::{dbfmt_t, DbFormatWrapper, DbFormatWrapperNoCompression, FormatAny, FormatAnyNoCompression}};
 
@@ -371,7 +455,7 @@ mod tests {
 	async fn test_query_to_i64() {
 		let dbfilepath = "./tests/resources/test.db";
 		let sql = "SELECT COUNT(*) FROM t;";
-		let result = query_to_i64(dbfilepath, sql).await.unwrap();
+		let result = query_to_i64(&ConnectionType::Path(dbfilepath.into()), sql).await.unwrap();
 		let expected: Option<i64> = Some(3);
 		assert_eq!(result, expected);
 	}
@@ -380,7 +464,7 @@ mod tests {
 	async fn test_query_to_i64_no_rows() {
 		let dbfilepath = "./tests/resources/test.db";
 		let sql = "SELECT c FROM t WHERE 1=2;";
-		let result = query_to_i64(dbfilepath, sql).await;
+		let result = query_to_i64(&ConnectionType::Path(dbfilepath.into()), sql).await;
 		assert!(matches!(result, Err(turso::Error::QueryReturnedNoRows)));
 	}
 
@@ -388,7 +472,7 @@ mod tests {
 	async fn test_query_to_i64_str() {
 		let dbfilepath = "./tests/resources/test.db";
 		let sql = "SELECT CAST(10 AS TEXT) AS c FROM t LIMIT 1;";
-		let result = query_to_i64(dbfilepath, sql).await;
+		let result = query_to_i64(&ConnectionType::Path(dbfilepath.into()), sql).await;
 		assert!(matches!(result, Err(turso::Error::ConversionFailure(_))));
 	}
 
@@ -396,7 +480,7 @@ mod tests {
 	async fn test_query_to_i64_null() {
 		let dbfilepath = "./tests/resources/test.db";
 		let sql = "SELECT NULL AS c FROM t LIMIT 1;";
-		let result = query_to_i64(dbfilepath, sql).await.unwrap();
+		let result = query_to_i64(&ConnectionType::Path(dbfilepath.into()), sql).await.unwrap();
 		let expected: Option<i64> = None;
 		assert_eq!(result, expected);
 	}
@@ -405,7 +489,7 @@ mod tests {
 	async fn test_query_to_string() {
 		let dbfilepath = "./tests/resources/test.db";
 		let sql = "SELECT 'string' FROM t LIMIT 1;";
-		let result = query_to_string(dbfilepath, sql).await.unwrap();
+		let result = query_to_string(&ConnectionType::Path(dbfilepath.into()), sql).await.unwrap();
 		let expected: Option<String> = Some(String::from("string"));
 		assert_eq!(result, expected);
 	}
@@ -414,7 +498,7 @@ mod tests {
 	async fn test_query_to_string_null() {
 		let dbfilepath = "./tests/resources/test.db";
 		let sql = "SELECT NULL FROM t LIMIT 1;";
-		let result = query_to_string(dbfilepath, sql).await.unwrap();
+		let result = query_to_string(&ConnectionType::Path(dbfilepath.into()), sql).await.unwrap();
 		let expected: Option<String> = None;
 		assert_eq!(result, expected);
 	}
@@ -423,7 +507,7 @@ mod tests {
 	async fn test_query_to_string_int() {
 		let dbfilepath = "./tests/resources/test.db";
 		let sql = "SELECT 67 FROM t LIMIT 1;";
-		let result = query_to_string(dbfilepath, sql).await.unwrap();
+		let result = query_to_string(&ConnectionType::Path(dbfilepath.into()), sql).await.unwrap();
 		let expected: Option<String> = Some(String::from("67"));
 		assert_eq!(result, expected);
 	}
@@ -432,7 +516,7 @@ mod tests {
 	async fn test_query_to_string_real() {
 		let dbfilepath = "./tests/resources/test.db";
 		let sql = "SELECT 3.14159 FROM t LIMIT 1;";
-		let result = query_to_string(dbfilepath, sql).await.unwrap();
+		let result = query_to_string(&ConnectionType::Path(dbfilepath.into()), sql).await.unwrap();
 		let expected: Option<String> = Some(String::from("3.14159"));
 		assert_eq!(result, expected);
 	}
@@ -441,7 +525,7 @@ mod tests {
 	async fn test_query_to_string_blob() {
 		let dbfilepath = "./tests/resources/test.db";
 		let sql = "SELECT x'ff00e767' FROM t LIMIT 1;";
-		let result = query_to_string(dbfilepath, sql).await.unwrap();
+		let result = query_to_string(&ConnectionType::Path(dbfilepath.into()), sql).await.unwrap();
 		let expected: Option<String> = Some(String::from("ff00e767"));
 		assert_eq!(result, expected);
 	}
@@ -449,7 +533,7 @@ mod tests {
 	#[tokio::test]
 	async fn test_query_to_string_inmemory() {
 		let sql = "SELECT 'string';";
-		let result = query_to_string("", sql).await.unwrap();
+		let result = query_to_string(&ConnectionType::Path("".into()), sql).await.unwrap();
 		let expected: Option<String> = Some(String::from("string"));
 		assert_eq!(result, expected);
 	}
@@ -457,15 +541,23 @@ mod tests {
 	#[tokio::test]
 	async fn test_query_to_string_no_rows() {
 		let sql = "SELECT 1 WHERE 1=2;";
-		let result = query_to_string("", sql).await;
+		let result = query_to_string(&ConnectionType::Path("".into()), sql).await;
 		assert!(matches!(result, Err(turso::Error::QueryReturnedNoRows)));
+	}
+
+	#[tokio::test]
+	async fn test_query_to_datetime() {
+		let sql = "SELECT datetime('2026-12-09 11:03:18');";
+		let result = query_to_datetime(&ConnectionType::Path("".into()), sql).await.unwrap();
+		let expected: Option<DateTime<Utc>> = Some(Utc.with_ymd_and_hms(2026, 12, 9, 11, 3, 18).unwrap());
+		assert_eq!(result, expected);
 	}
 
 	#[tokio::test]
 	async fn test_query_single_row_to_tuple() {
 		let dbfilepath = "./tests/resources/test.db";
 		let sql = "SELECT 1 AS c1, 2 AS c2 FROM t LIMIT 1;";
-		let result = query_single_row_to_tuple::<(i64,u8)>(dbfilepath, sql).await.unwrap();
+		let result = query_single_row_to_tuple::<(i64,u8)>(&ConnectionType::Path(dbfilepath.into()), sql).await.unwrap();
 		let expected: (i64,u8) = (1, 2);
 		assert_eq!(result, expected);
 	}
@@ -474,7 +566,7 @@ mod tests {
 	async fn test_query_single_row_to_tuple_datetime_utc() {
 		let dbfilepath = "./tests/resources/test.db";
 		let sql = "SELECT datetime('now', 'utc');";
-		let result = query_single_row_to_tuple::<(DateTime<Utc>,)>(dbfilepath, sql).await.unwrap();
+		let result = query_single_row_to_tuple::<(DateTime<Utc>,)>(&ConnectionType::Path(dbfilepath.into()), sql).await.unwrap();
 		let now: DateTime<Utc> = Utc::now();
 		let now = now.with_nanosecond(0).unwrap();
 		let expected: (DateTime<Utc>,) = (now,);
@@ -489,7 +581,7 @@ mod tests {
 
 		let dbfilepath = "./tests/resources/test.db";
 		let sql = "SELECT datetime('now', 'utc');";
-		let result = query_single_row_to_tuple::<(DateTime<Local>,)>(dbfilepath, sql).await.unwrap();
+		let result = query_single_row_to_tuple::<(DateTime<Local>,)>(&ConnectionType::Path(dbfilepath.into()), sql).await.unwrap();
 		let now: DateTime<Local> = Local::now();
 		let now = now.with_nanosecond(0).unwrap();
 		let expected: (DateTime<Local>,) = (now,);
@@ -499,7 +591,7 @@ mod tests {
 	#[tokio::test]
 	async fn test_query_single_row_to_tuple_no_rows() {
 		let sql = "SELECT 1 WHERE 1=2;";
-		let result = query_single_row_to_tuple::<(i64,u8)>("", sql).await;
+		let result = query_single_row_to_tuple::<(i64,u8)>(&ConnectionType::Path("".into()), sql).await;
 		assert!(matches!(result, Err(turso::Error::QueryReturnedNoRows)));
 	}
 
@@ -507,7 +599,7 @@ mod tests {
 	async fn test_query_to_tuples() {
 		let dbfilepath = "./tests/resources/test.db";
 		let sql = "SELECT c, 0 AS c2 FROM t LIMIT 2;";
-		let result = query_to_tuples::<(i64,u8)>(dbfilepath, sql).await.unwrap();
+		let result = query_to_tuples::<(i64,u8)>(&ConnectionType::Path(dbfilepath.into()), sql).await.unwrap();
 		let mut expected: Vec<(i64,u8)> = Vec::new();
 		expected.push((1,0));
 		expected.push((2,0));
@@ -518,7 +610,7 @@ mod tests {
 	async fn test_query_to_coltype_int() {
 		let dbfilepath = "./tests/resources/test.db";
 		let sql = "SELECT c AS c2 FROM t LIMIT 2;";
-		let result = query_to_coltype::<i64>(dbfilepath, sql).await.unwrap();
+		let result = query_to_coltype::<i64>(&ConnectionType::Path(dbfilepath.into()), sql).await.unwrap();
 		let mut expected: Vec<i64> = Vec::new();
 		expected.push(1);
 		expected.push(2);
@@ -531,9 +623,9 @@ mod tests {
 		let db = Builder::new_local(dbfilepath)
 			.build()
 			.await.unwrap();
-		let conn = db.connect().unwrap();
+		let conn = ConnectionType::Connection(db.connect().unwrap());
 		let sql = "SELECT c, 0 AS c2 FROM t LIMIT 2;";
-		let result = query_to_tuples_conn::<(i64,u8)>(&conn, sql).await.unwrap();
+		let result = query_to_tuples::<(i64,u8)>(&conn, sql).await.unwrap();
 		let mut expected: Vec<(i64,u8)> = Vec::new();
 		expected.push((1,0));
 		expected.push((2,0));
@@ -544,7 +636,7 @@ mod tests {
 	async fn test_query_to_tuples_nullable() {
 		let dbfilepath = "./tests/resources/test.db";
 		let sql = "SELECT c, 0 AS c2 FROM t LIMIT 3;";
-		let result = query_to_tuples::<(Option<i64>,u8)>(dbfilepath, sql).await.unwrap();
+		let result = query_to_tuples::<(Option<i64>,u8)>(&ConnectionType::Path(dbfilepath.into()), sql).await.unwrap();
 		let mut expected: Vec<(Option<i64>,u8)> = Vec::new();
 		expected.push((Some(1),0));
 		expected.push((Some(2),0));
@@ -555,7 +647,7 @@ mod tests {
 	#[tokio::test]
 	async fn test_execute_batch() {
 		let sql = "CREATE TABLE t(c); INSERT INTO t VALUES (2); DELETE FROM t;";
-		let result = execute_batch("", sql).await.unwrap();
+		let result = execute_batch(&ConnectionType::Path("".into()), sql).await.unwrap();
 		assert_eq!(result, ());
 	}
 
@@ -563,14 +655,14 @@ mod tests {
 	async fn test_insert_vec() {
 		let data: Vec<u8> = vec![1, 2, 3, 4];
 		let sql = format!("CREATE TABLE t(c BLOB); INSERT INTO t VALUES ({}); DELETE FROM t;", dbfmt_t(&data));
-		let result = execute_batch("", &sql).await.unwrap();
+		let result = execute_batch(&ConnectionType::Path("".into()), &sql).await.unwrap();
 		assert_eq!(result, ());
 	}
 
 	#[tokio::test]
 	async fn test_execute_return_last_rowid() {
 		let sql = "CREATE TABLE t(c); INSERT INTO t VALUES (2);INSERT INTO t VALUES (66);";
-		let result = execute_return_last_rowid("", sql).await.unwrap();
+		let result = execute_return_last_rowid(&ConnectionType::Path("".into()), sql).await.unwrap();
 		assert_eq!(result, 2);
 	}
 
@@ -578,8 +670,8 @@ mod tests {
 	async fn test_execute_return_last_rowid_conn() {
 		let sql = "CREATE TABLE t(c); INSERT INTO t VALUES (2);INSERT INTO t VALUES (66);";
 		let db = Builder::new_local(":memory:").build().await.unwrap();
-		let conn: Connection = db.connect().unwrap();
-		let result = execute_return_last_rowid_conn(&conn, sql).await.unwrap();
+		let conn = ConnectionType::Connection(db.connect().unwrap());
+		let result = execute_return_last_rowid(&conn, sql).await.unwrap();
 		assert_eq!(result, 2);
 	}
 
@@ -589,8 +681,8 @@ mod tests {
 		let dbfilepath = dbfilepath.to_string_lossy().to_string();
 		// assert_eq!(dbfilepath, "".to_string());
 		let sql = "CREATE TABLE t(c); INSERT INTO t VALUES (2); INSERT INTO t VALUES (66);";
-		execute_batch(&dbfilepath, sql).await.unwrap();
-		let result = execute_return_changed_rows(&dbfilepath, "UPDATE t SET c = 0").await.unwrap();
+		execute_batch(&ConnectionType::Path(dbfilepath.to_string()), sql).await.unwrap();
+		let result = execute_return_changed_rows(&ConnectionType::Path(dbfilepath.to_string()), "UPDATE t SET c = 0").await.unwrap();
 		//clean up temp db file
 		if Path::new(&dbfilepath).exists() {
 			fs::remove_file(dbfilepath).unwrap();
@@ -634,7 +726,7 @@ mod tests {
 
 		//now select
 		let rows:Vec<(i64, Vec<u8>)> = query_to_tuples(
-			&dbfilepath,
+			&ConnectionType::Path(dbfilepath.clone()),
 			"SELECT id, data FROM test_blobs ORDER BY id",
 		)
 		.await.unwrap();
@@ -673,7 +765,7 @@ mod tests {
 		let sql = "SELECT c, 0 AS c2 FROM t LIMIT 3;";
 
 		let result =
-			query_to_tuples::<(Option<i64>, u8)>(dbfilepath, sql)
+			query_to_tuples::<(Option<i64>, u8)>(&ConnectionType::Path(dbfilepath.into()), sql)
 				.await.unwrap();
 
 		let expected = vec![
