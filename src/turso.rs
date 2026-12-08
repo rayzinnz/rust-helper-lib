@@ -194,6 +194,13 @@ pub async fn execute_return_last_rowid(dbfilepath: &str, sql:&str) -> Result<i64
 	Ok(conn.last_insert_rowid())
 }
 
+///execute sql to dbfilepath, return last rowid. Can execute multiple statements within `sql` separated by ";"
+pub async fn execute_return_last_rowid_conn(conn:&Connection, sql:&str) -> Result<i64, turso::Error> 
+{
+	conn.execute_batch(sql).await?;
+	Ok(conn.last_insert_rowid())
+}
+
 /// Convert a Vec<Value> into some tuple T
 pub trait TryFromValues: Sized {
     fn try_from_values(values: Vec<Value>) -> Result<Self, turso::Error>;
@@ -564,6 +571,15 @@ mod tests {
 	async fn test_execute_return_last_rowid() {
 		let sql = "CREATE TABLE t(c); INSERT INTO t VALUES (2);INSERT INTO t VALUES (66);";
 		let result = execute_return_last_rowid("", sql).await.unwrap();
+		assert_eq!(result, 2);
+	}
+
+	#[tokio::test]
+	async fn test_execute_return_last_rowid_conn() {
+		let sql = "CREATE TABLE t(c); INSERT INTO t VALUES (2);INSERT INTO t VALUES (66);";
+		let db = Builder::new_local(":memory:").build().await.unwrap();
+		let conn: Connection = db.connect().unwrap();
+		let result = execute_return_last_rowid_conn(conn, sql).await.unwrap();
 		assert_eq!(result, 2);
 	}
 
