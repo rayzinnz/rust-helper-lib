@@ -22,7 +22,7 @@ quitter = ["dep:crossterm", "dep:termios"]
 regex = ["dep:regex"]
 rusqlite = ["sql", "dep:anyhow", "dep:rusqlite"]
 sql = ["dep:anyhow", "dep:chrono", "dep:hex", "dep:zstd"]
-turso = ["sql", "dep:turso", "dep:tokio"]
+turso = ["sql", "dep:turso"]
 all = ["log", "asyncs", "clipboard", "config", "crypto", "datetime", "llm", "markdown", "paths", "quitter", "regex", "rusqlite", "sql", "turso"]
 
 [dependencies]
@@ -38,7 +38,7 @@ html-to-markdown-rs = { version = "3", optional = true }
 log = { version = "0.4", optional = true }
 nalgebra = { version = "0.35", optional = true }
 regex = { version = "1", optional = true }
-reqwest = { version = "0.13", optional = true }
+reqwest = { version = "0.13", default-features = false, features = ["native-tls", "charset", "http2"], optional = true }
 rusqlite = { version = "0.43", features = ["bundled", "chrono"], optional = true }
 serde_core = { version = "1", optional = true }
 serde_json = { version = "1", optional = true }
@@ -47,7 +47,7 @@ simplelog = { version = "0.12", optional = true }
 time = { version = "0.3", optional = true }
 tokio = { version = "1", features = ["full"], optional = true }
 toml = { version = "1", optional = true }
-turso = { version = "0.8", optional = true }
+turso = { version = "0.8", default-features = false, optional = true }
 zstd = { version = "0.14", optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]

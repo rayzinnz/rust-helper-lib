@@ -579,7 +579,7 @@ mod tests {
 		let sql = "CREATE TABLE t(c); INSERT INTO t VALUES (2);INSERT INTO t VALUES (66);";
 		let db = Builder::new_local(":memory:").build().await.unwrap();
 		let conn: Connection = db.connect().unwrap();
-		let result = execute_return_last_rowid_conn(conn, sql).await.unwrap();
+		let result = execute_return_last_rowid_conn(&conn, sql).await.unwrap();
 		assert_eq!(result, 2);
 	}
 
