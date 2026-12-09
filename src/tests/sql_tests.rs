@@ -230,3 +230,14 @@ fn format_blob_with_zstd_compression() {
     assert_eq!(decompressed, data);
 }
 
+#[test]
+fn db_macro_datetime_op() {
+    let dt = Some(Utc.with_ymd_and_hms(2026, 12, 9, 1, 1, 1).unwrap());
+
+    // let formatted = format_value_inner(&dt, "", false);
+    // let formatted = dbfmt(dt);
+    let formatted = db!("{}", dt);
+
+    // No compression → bytes must be identical
+    assert_eq!(formatted, "datetime('2026-12-09 01:01:01')".to_string());
+}

@@ -1,19 +1,27 @@
-use std::path::Path;
-
 use anyhow::Result;
 use rusqlite::{Connection, Error, OptionalExtension, Row};
 use rusqlite::types::{FromSql, FromSqlResult, Value, ValueRef};
 
 use crate::sql::maybe_decompress_blob;
 
+pub enum ConnectionType {
+	Path(String),
+	Connection(Connection),
+}
+
 /// returns the first column of the first row to i64, or none if no rows. Error on NULL or failed cast
-pub fn query_to_i64(dbfilepath: &Path, sql:&str) -> Result<Option<i64>> {
-	let conn: Connection;
-	if dbfilepath==Path::new("") {
-		conn = Connection::open_in_memory()?;
-	} else {
-		conn = Connection::open(dbfilepath)?;
-	}
+pub fn query_to_i64(connection_type: &ConnectionType, sql:&str) -> Result<Option<i64>> {
+	let conn: &Connection =
+		match connection_type {
+			ConnectionType::Path(path) => {
+				if path.is_empty() {
+					&Connection::open_in_memory()?
+				} else {
+					&Connection::open(path)?
+				}
+			},
+			ConnectionType::Connection(conn) => conn
+		};
 
 	let result: Option<i64> = conn.query_row(sql, [], |row| {
         let value_ref = row.get_ref(0)?;
@@ -53,13 +61,18 @@ pub fn query_to_i64(dbfilepath: &Path, sql:&str) -> Result<Option<i64>> {
 }
 
 /// returns the first column of the first row to String, or None if NULL. Error on no rows or failed cast
-pub fn query_to_string(dbfilepath: &Path, sql:&str) -> Result<Option<String>> {
-	let conn: Connection;
-	if dbfilepath==Path::new("") {
-		conn = Connection::open_in_memory()?;
-	} else {
-		conn = Connection::open(dbfilepath)?;
-	}
+pub fn query_to_string(connection_type: &ConnectionType, sql:&str) -> Result<Option<String>> {
+	let conn: &Connection =
+		match connection_type {
+			ConnectionType::Path(path) => {
+				if path.is_empty() {
+					&Connection::open_in_memory()?
+				} else {
+					&Connection::open(path)?
+				}
+			},
+			ConnectionType::Connection(conn) => conn
+		};
     
     // 2. Execute the query using query_row
     let result = conn.query_row(
@@ -93,7 +106,7 @@ pub fn query_to_string(dbfilepath: &Path, sql:&str) -> Result<Option<String>> {
     Ok(result)
 }
 
-pub fn query_single_row_to_tuple<T>(dbfilepath: &Path, sql:&str) -> Result<Option<T>, rusqlite::Error> 
+pub fn query_single_row_to_tuple<T>(connection_type: &ConnectionType, sql:&str) -> Result<Option<T>, rusqlite::Error> 
 where
     // The trait bound remains correct!
     for<'r> T: TryFrom<
@@ -101,13 +114,18 @@ where
         Error = Error 
     >
 {
-	let conn: Connection;
-	if dbfilepath==Path::new("") {
-		conn = Connection::open_in_memory()?;
-	} else {
-		conn = Connection::open(dbfilepath)?;
-	}
-    
+	let conn: &Connection =
+		match connection_type {
+			ConnectionType::Path(path) => {
+				if path.is_empty() {
+					&Connection::open_in_memory()?
+				} else {
+					&Connection::open(path)?
+				}
+			},
+			ConnectionType::Connection(conn) => conn
+		};
+
     // 1. Use query_map instead of query_row
     let mut stmt = conn.prepare(sql)?;
     let result_iter = stmt.query_map([], |row| T::try_from(row));
@@ -143,19 +161,24 @@ where
 }
 
 pub fn query_to_tuples_with_decompression<T>(
-    dbfilepath: &Path,
+    connection_type: &ConnectionType,
     sql: &str,
 ) -> Result<Vec<T>, Error>
 where
     T: TryFromValues,
 {
     // 1. Open connection
-	let conn: Connection;
-	if dbfilepath==Path::new("") {
-		conn = Connection::open_in_memory()?;
-	} else {
-		conn = Connection::open(dbfilepath)?;
-	}
+	let conn: &Connection =
+		match connection_type {
+			ConnectionType::Path(path) => {
+				if path.is_empty() {
+					&Connection::open_in_memory()?
+				} else {
+					&Connection::open(path)?
+				}
+			},
+			ConnectionType::Connection(conn) => conn
+		};
 
     // 2. Prepare statement
     let mut stmt = conn.prepare(sql)?;
@@ -176,7 +199,7 @@ where
     result
 }
 
-pub fn query_to_tuples<T>(dbfilepath: &Path, sql:&str) -> Result<Vec<T>, rusqlite::Error> 
+pub fn query_to_tuples<T>(connection_type: &ConnectionType, sql:&str) -> Result<Vec<T>, rusqlite::Error> 
 where
     // T must implement TryFrom<&Row> for *any* lifetime 'r (HRTB remains crucial)
     for<'r> T: TryFrom<
@@ -184,12 +207,17 @@ where
         Error = Error 
     >
 {
-	let conn: Connection;
-	if dbfilepath==Path::new("") {
-		conn = Connection::open_in_memory()?;
-	} else {
-		conn = Connection::open(dbfilepath)?;
-	}
+	let conn: &Connection =
+		match connection_type {
+			ConnectionType::Path(path) => {
+				if path.is_empty() {
+					&Connection::open_in_memory()?
+				} else {
+					&Connection::open(path)?
+				}
+			},
+			ConnectionType::Connection(conn) => conn
+		};
     
     // 1. Prepare the SQL statement.
     let mut stmt = conn.prepare(sql)?;
@@ -211,11 +239,11 @@ where
     result_vec
 }
 
-pub fn query_to_coltype<T>(dbfilepath: &Path, sql:&str) -> Result<Vec<T>, rusqlite::Error>
+pub fn query_to_coltype<T>(connection_type: &ConnectionType, sql:&str) -> Result<Vec<T>, rusqlite::Error>
 where
     T: Clone + std::fmt::Debug + FromSql,
 {
-    let v = query_to_tuples::<(T,)>(dbfilepath, sql)?;
+    let v = query_to_tuples::<(T,)>(connection_type, sql)?;
     
     let v2: Vec<T> = v.into_iter()
         .map(|(x,)| x)
@@ -224,73 +252,60 @@ where
     Ok(v2)
 }
 
-pub fn query_to_tuples_conn<T>(conn:&Connection, sql:&str) -> Result<Vec<T>, rusqlite::Error> 
-where
-    // T must implement TryFrom<&Row> for *any* lifetime 'r (HRTB remains crucial)
-    for<'r> T: TryFrom<
-        &'r Row<'r>, 
-        Error = Error 
-    >
-{
-    // 1. Prepare the SQL statement.
-    let mut stmt = conn.prepare(sql)?;
-    
-    // 2. Use query_map to iterate and apply the conversion closure to every row.
-    let rows_result = stmt.query_map([], |row| {
-        // The closure uses your TryFrom constraint
-        T::try_from(row)
-    })?; // The first '?' handles errors during statement execution (e.g., bad SQL)
-
-    // 3. Collect the MappedRows iterator.
-    // The inner iterator yields Result<T, Error>. 
-    // .collect() collects these into a Result<Vec<T>, Error>.
-    let result_vec: Result<Vec<T>, Error> = rows_result
-        .collect();
-    
-    // 4. Return the result. The '?' operator is often implicitly done 
-    // if using the fully expressive method chaining, but here we return the Result<Vec<T>, Error>.
-    result_vec
-}
-
 ///execute sql to dbfilepath, void return. Can execute multiple statements within `sql` separated by ";"
-pub fn execute_batch(dbfilepath: &Path, sql:&str) -> Result<(), rusqlite::Error> 
+pub fn execute_batch(connection_type: &ConnectionType, sql:&str) -> Result<(), rusqlite::Error> 
 {
-	let conn: Connection;
-	if dbfilepath==Path::new("") {
-		conn = Connection::open_in_memory()?;
-	} else {
-		conn = Connection::open(dbfilepath)?;
-	}
-    
-    conn.execute_batch(sql)
+	let conn: &Connection =
+		match connection_type {
+			ConnectionType::Path(path) => {
+				if path.is_empty() {
+					&Connection::open_in_memory()?
+				} else {
+					&Connection::open(path)?
+				}
+			},
+			ConnectionType::Connection(conn) => conn
+		};
+
+	conn.execute_batch(sql)
 }
 
 ///execute sql to dbfilepath, return number of rows changed. Single statement only.
-pub fn execute_return_changed_rows(dbfilepath: &Path, sql:&str) -> Result<usize, rusqlite::Error> 
+pub fn execute_return_changed_rows(connection_type: &ConnectionType, sql:&str) -> Result<usize, rusqlite::Error> 
 {
-	let conn: Connection;
-	if dbfilepath==Path::new("") {
-		conn = Connection::open_in_memory()?;
-	} else {
-		conn = Connection::open(dbfilepath)?;
-	}
-    
-    conn.execute(sql, [])
+	let conn: &Connection =
+		match connection_type {
+			ConnectionType::Path(path) => {
+				if path.is_empty() {
+					&Connection::open_in_memory()?
+				} else {
+					&Connection::open(path)?
+				}
+			},
+			ConnectionType::Connection(conn) => conn
+		};
+
+	conn.execute(sql, [])
 }
 
 ///execute sql to dbfilepath, return last rowid. Can execute multiple statements within `sql` separated by ";"
-pub fn execute_return_last_rowid(dbfilepath: &Path, sql:&str) -> Result<i64, rusqlite::Error> 
+pub fn execute_return_last_rowid(connection_type: &ConnectionType, sql:&str) -> Result<i64, rusqlite::Error> 
 {
-	let conn: Connection;
-	if dbfilepath==Path::new("") {
-		conn = Connection::open_in_memory()?;
-	} else {
-		conn = Connection::open(dbfilepath)?;
-	}
-    
-    conn.execute_batch(sql)?;
-    
-    Ok(conn.last_insert_rowid())
+	let conn: &Connection =
+		match connection_type {
+			ConnectionType::Path(path) => {
+				if path.is_empty() {
+					&Connection::open_in_memory()?
+				} else {
+					&Connection::open(path)?
+				}
+			},
+			ConnectionType::Connection(conn) => conn
+		};
+
+	conn.execute_batch(sql)?;
+
+	Ok(conn.last_insert_rowid())
 }
 
 /// for getting compressed data with using query_to_tuples(), and default FromSql things.
@@ -450,56 +465,53 @@ mod tests {
 
 	#[test]
 	fn test_query_to_i64() {
-		let dbfilepath = Path::new("./tests/resources/test.db");
+		let dbfilepath = "./tests/resources/test.db";
 		let sql = "SELECT COUNT(*) FROM t;";
-		let result = query_to_i64(dbfilepath, sql).unwrap();
+		let result = query_to_i64(&ConnectionType::Path(dbfilepath.to_string()), sql).unwrap();
 		let expected: Option<i64> = Some(3);
 		assert_eq!(result, expected);
 	}
 
 	#[test]
 	fn test_query_to_i64_no_rows() {
-		let dbfilepath = Path::new("./tests/resources/test.db");
-		if !dbfilepath.exists() {
-			panic!("dbfilepath not exists");
-		}
+		let dbfilepath = "./tests/resources/test.db";
 		let sql = "SELECT c FROM t WHERE 1=2;";
-		let result = query_to_i64(dbfilepath, sql).unwrap();
+		let result = query_to_i64(&ConnectionType::Path(dbfilepath.to_string()), sql).unwrap();
 		let expected: Option<i64> = None;
 		assert_eq!(result, expected);
 	}
 
 	#[test]
 	fn test_query_to_i64_str() {
-		let dbfilepath = Path::new("./tests/resources/test.db");
+		let dbfilepath = "./tests/resources/test.db";
 		let sql = "SELECT CAST(10 AS TEXT) AS c FROM t LIMIT 1;";
-		let result = query_to_i64(dbfilepath, sql).unwrap();
+		let result = query_to_i64(&ConnectionType::Path(dbfilepath.to_string()), sql).unwrap();
 		let expected: Option<i64> = Some(10);
 		assert_eq!(result, expected);
 	}
 
 	#[test]
 	fn test_query_to_i64_null() {
-		let dbfilepath = Path::new("./tests/resources/test.db");
+		let dbfilepath = "./tests/resources/test.db";
 		let sql = "SELECT NULL AS c FROM t LIMIT 1;";
-		let result = query_to_i64(dbfilepath, sql);
+		let result = query_to_i64(&ConnectionType::Path(dbfilepath.to_string()), sql);
 		assert!(result.is_err());
 	}
 
 	#[test]
 	fn test_query_single_row_to_tuple() {
-		let dbfilepath = Path::new("./tests/resources/test.db");
+		let dbfilepath = "./tests/resources/test.db";
 		let sql = "SELECT 1 AS c1, 2 AS c2 FROM t LIMIT 1;";
-		let result = query_single_row_to_tuple::<(i64,u8)>(dbfilepath, sql).unwrap();
+		let result = query_single_row_to_tuple::<(i64,u8)>(&ConnectionType::Path(dbfilepath.to_string()), sql).unwrap();
 		let expected: Option<(i64,u8)> = Some((1, 2));
 		assert_eq!(result, expected);
 	}
 
 	#[test]
 	fn test_query_single_row_to_tuple_datetime_utc() {
-		let dbfilepath = Path::new("./tests/resources/test.db");
+		let dbfilepath = "./tests/resources/test.db";
 		let sql = "SELECT datetime('now', 'utc');";
-		let result = query_single_row_to_tuple::<(DateTime<Utc>,)>(dbfilepath, sql).unwrap();
+		let result = query_single_row_to_tuple::<(DateTime<Utc>,)>(&ConnectionType::Path(dbfilepath.to_string()), sql).unwrap();
 		let now: DateTime<Utc> = Utc::now();
 		let now = now.with_nanosecond(0).unwrap();
 		let expected: Option<(DateTime<Utc>,)> = Some((now,));
@@ -512,9 +524,9 @@ mod tests {
 		//       assumes SELECTed date is in utc, so it will convert to local by adding offset.
 		//       If SELECTed date is in localtime (e.g. SELECT datetime('now', 'localtime')) then the resulting date will be wrong (will add another offset to the localtime from sqlite).
 
-		let dbfilepath = Path::new("./tests/resources/test.db");
+		let dbfilepath = "./tests/resources/test.db";
 		let sql = "SELECT datetime('now', 'utc');";
-		let result = query_single_row_to_tuple::<(DateTime<Local>,)>(dbfilepath, sql).unwrap();
+		let result = query_single_row_to_tuple::<(DateTime<Local>,)>(&ConnectionType::Path(dbfilepath.to_string()), sql).unwrap();
 		let now: DateTime<Local> = Local::now();
 		let now = now.with_nanosecond(0).unwrap();
 		let expected: Option<(DateTime<Local>,)> = Some((now,));
@@ -523,18 +535,18 @@ mod tests {
 
 	#[test]
 	fn test_query_single_row_to_tuple_no_rows() {
-		let dbfilepath = Path::new("./tests/resources/test.db");
+		let dbfilepath = "./tests/resources/test.db";
 		let sql = "SELECT 1 AS c1, 2 AS c2 FROM t WHERE 1=2;";
-		let result = query_single_row_to_tuple::<(i64,u8)>(dbfilepath, sql).unwrap();
+		let result = query_single_row_to_tuple::<(i64,u8)>(&ConnectionType::Path(dbfilepath.to_string()), sql).unwrap();
 		let expected: Option<(i64,u8)> = None;
 		assert_eq!(result, expected);
 	}
 
 	#[test]
 	fn test_query_to_tuples() {
-		let dbfilepath = Path::new("./tests/resources/test.db");
+		let dbfilepath = "./tests/resources/test.db";
 		let sql = "SELECT c, 0 AS c2 FROM t LIMIT 2;";
-		let result = query_to_tuples::<(i64,u8)>(dbfilepath, sql).unwrap();
+		let result = query_to_tuples::<(i64,u8)>(&ConnectionType::Path(dbfilepath.to_string()), sql).unwrap();
 		let mut expected: Vec<(i64,u8)> = Vec::new();
 		expected.push((1,0));
 		expected.push((2,0));
@@ -543,9 +555,9 @@ mod tests {
 
 	#[test]
 	fn test_query_to_coltype_int() {
-		let dbfilepath = Path::new("./tests/resources/test.db");
+		let dbfilepath = "./tests/resources/test.db";
 		let sql = "SELECT c AS c2 FROM t LIMIT 2;";
-		let result = query_to_coltype::<i64>(dbfilepath, sql).unwrap();
+		let result = query_to_coltype::<i64>(&ConnectionType::Path(dbfilepath.to_string()), sql).unwrap();
 		let mut expected: Vec<i64> = Vec::new();
 		expected.push(1);
 		expected.push(2);
@@ -554,10 +566,10 @@ mod tests {
 
 	#[test]
 	fn test_query_to_tuples_conn() {
-		let dbfilepath = Path::new("./tests/resources/test.db");
+		let dbfilepath = "./tests/resources/test.db";
 		let conn = Connection::open(dbfilepath).unwrap();
 		let sql = "SELECT c, 0 AS c2 FROM t LIMIT 2;";
-		let result = query_to_tuples_conn::<(i64,u8)>(&conn, sql).unwrap();
+		let result = query_to_tuples::<(i64,u8)>(&ConnectionType::Connection(conn), sql).unwrap();
 		let mut expected: Vec<(i64,u8)> = Vec::new();
 		expected.push((1,0));
 		expected.push((2,0));
@@ -566,9 +578,9 @@ mod tests {
 
 	#[test]
 	fn test_query_to_tuples_nullable() {
-		let dbfilepath = Path::new("./tests/resources/test.db");
+		let dbfilepath = "./tests/resources/test.db";
 		let sql = "SELECT c, 0 AS c2 FROM t LIMIT 3;";
-		let result = query_to_tuples::<(Option<i64>,u8)>(dbfilepath, sql).unwrap();
+		let result = query_to_tuples::<(Option<i64>,u8)>(&ConnectionType::Path(dbfilepath.to_string()), sql).unwrap();
 		let mut expected: Vec<(Option<i64>,u8)> = Vec::new();
 		expected.push((Some(1),0));
 		expected.push((Some(2),0));
@@ -578,45 +590,45 @@ mod tests {
 
 	#[test]
 	fn test_query_to_string() {
-		let dbfilepath = Path::new("./tests/resources/test.db");
+		let dbfilepath = "./tests/resources/test.db";
 		let sql = "SELECT 'string' FROM t LIMIT 1;";
-		let result = query_to_string(dbfilepath, sql).unwrap();
+		let result = query_to_string(&ConnectionType::Path(dbfilepath.to_string()), sql).unwrap();
 		let expected: Option<String> = Some(String::from("string"));
 		assert_eq!(result, expected);
 	}
 
 	#[test]
 	fn test_query_to_string_null() {
-		let dbfilepath = Path::new("./tests/resources/test.db");
+		let dbfilepath = "./tests/resources/test.db";
 		let sql = "SELECT NULL FROM t LIMIT 1;";
-		let result = query_to_string(dbfilepath, sql).unwrap();
+		let result = query_to_string(&ConnectionType::Path(dbfilepath.to_string()), sql).unwrap();
 		let expected: Option<String> = None;
 		assert_eq!(result, expected);
 	}
 
 	#[test]
 	fn test_query_to_string_int() {
-		let dbfilepath = Path::new("./tests/resources/test.db");
+		let dbfilepath = "./tests/resources/test.db";
 		let sql = "SELECT 67 FROM t LIMIT 1;";
-		let result = query_to_string(dbfilepath, sql).unwrap();
+		let result = query_to_string(&ConnectionType::Path(dbfilepath.to_string()), sql).unwrap();
 		let expected: Option<String> = Some(String::from("67"));
 		assert_eq!(result, expected);
 	}
 
 	#[test]
 	fn test_query_to_string_real() {
-		let dbfilepath = Path::new("./tests/resources/test.db");
+		let dbfilepath = "./tests/resources/test.db";
 		let sql = "SELECT 3.14159 FROM t LIMIT 1;";
-		let result = query_to_string(dbfilepath, sql).unwrap();
+		let result = query_to_string(&ConnectionType::Path(dbfilepath.to_string()), sql).unwrap();
 		let expected: Option<String> = Some(String::from("3.14159"));
 		assert_eq!(result, expected);
 	}
 
 	#[test]
 	fn test_query_to_string_blob() {
-		let dbfilepath = Path::new("./tests/resources/test.db");
+		let dbfilepath = "./tests/resources/test.db";
 		let sql = "SELECT x'ff00e767' FROM t LIMIT 1;";
-		let result = query_to_string(dbfilepath, sql).unwrap();
+		let result = query_to_string(&ConnectionType::Path(dbfilepath.to_string()), sql).unwrap();
 		let expected: Option<String> = Some(String::from("ff00e767"));
 		assert_eq!(result, expected);
 	}
@@ -624,7 +636,7 @@ mod tests {
 	#[test]
 	fn test_query_to_string_inmemory() {
 		let sql = "SELECT 'string';";
-		let result = query_to_string(Path::new(""), sql).unwrap();
+		let result = query_to_string(&ConnectionType::Path(String::new()), sql).unwrap();
 		let expected: Option<String> = Some(String::from("string"));
 		assert_eq!(result, expected);
 	}
@@ -632,7 +644,7 @@ mod tests {
 	#[test]
 	fn test_execute_batch() {
 		let sql = "CREATE TABLE t(c); INSERT INTO t VALUES (2); DELETE FROM t;";
-		let result = execute_batch(Path::new(""), sql).unwrap();
+		let result = execute_batch(&ConnectionType::Path(String::new()), sql).unwrap();
 		assert_eq!(result, ());
 	}
 
@@ -640,14 +652,14 @@ mod tests {
 	fn test_insert_vec() {
 		let data: Vec<u8> = vec![1, 2, 3, 4];
 		let sql = format!("CREATE TABLE t(c BLOB); INSERT INTO t VALUES ({}); DELETE FROM t;", dbfmt_t(&data));
-		let result = execute_batch(Path::new(""), &sql).unwrap();
+		let result = execute_batch(&ConnectionType::Path(String::new()), &sql).unwrap();
 		assert_eq!(result, ());
 	}
 
 	#[test]
 	fn test_execute_return_last_rowid() {
 		let sql = "CREATE TABLE t(c); INSERT INTO t VALUES (2);INSERT INTO t VALUES (66);";
-		let result = execute_return_last_rowid(Path::new(""), sql).unwrap();
+		let result = execute_return_last_rowid(&ConnectionType::Path(String::new()), sql).unwrap();
 		assert_eq!(result, 2);
 	}
 
@@ -655,8 +667,8 @@ mod tests {
 	fn test_execute_return_changed_rows() {
 		let dbfilepath = std::env::temp_dir().join("helper_lib_test_temp_db.db");
 		let sql = "CREATE TABLE t(c); INSERT INTO t VALUES (2); INSERT INTO t VALUES (66);";
-		execute_batch(&dbfilepath, sql).unwrap();
-		let result = execute_return_changed_rows(&dbfilepath, "UPDATE t SET c = 0").unwrap();
+		execute_batch(&ConnectionType::Path(dbfilepath.to_string_lossy().to_string()), sql).unwrap();
+		let result = execute_return_changed_rows(&ConnectionType::Path(dbfilepath.to_string_lossy().to_string()), "UPDATE t SET c = 0").unwrap();
 		//clean up temp db file
 		if dbfilepath.exists() {
 			fs::remove_file(dbfilepath).unwrap();
@@ -697,7 +709,7 @@ mod tests {
 
 		//now select
 		let rows:Vec<(i64, Vec<u8>)> = query_to_tuples_with_decompression(
-			&dbfilepath,
+			&ConnectionType::Path(dbfilepath.to_string_lossy().to_string()),
 			"SELECT id, data FROM test_blobs ORDER BY id",
 		)
 		.unwrap();
@@ -732,11 +744,11 @@ mod tests {
 
 	#[test]
 	fn test_query_to_values_then_tuple_nullable() {
-		let dbfilepath = Path::new("./tests/resources/test.db");
+		let dbfilepath = "./tests/resources/test.db";
 		let sql = "SELECT c, 0 AS c2 FROM t LIMIT 3;";
 
 		let result =
-			query_to_tuples_with_decompression::<(Option<i64>, u8)>(dbfilepath, sql)
+			query_to_tuples_with_decompression::<(Option<i64>, u8)>(&ConnectionType::Path(dbfilepath.to_string()), sql)
 				.unwrap();
 
 		let expected = vec![
