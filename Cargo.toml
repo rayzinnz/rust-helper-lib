@@ -34,7 +34,7 @@ chrono = { version = "0.4", optional = true }
 dirs = { version = "7", optional = true }
 flate2 = { version = "1", optional = true }
 hex = { version = "0.4", optional = true }
-html-to-markdown-rs = { version = "3", optional = true }
+html-to-markdown-rs = { version = "4", optional = true }
 log = { version = "0.4", optional = true }
 nalgebra = { version = "0.35", optional = true }
 regex = { version = "1", optional = true }

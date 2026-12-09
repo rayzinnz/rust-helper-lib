@@ -1,4 +1,5 @@
 use anyhow::Result;
+use chrono::{DateTime, Utc};
 use rusqlite::{Connection, Error, OptionalExtension, Row};
 use rusqlite::types::{FromSql, FromSqlResult, Value, ValueRef};
 
@@ -104,6 +105,59 @@ pub fn query_to_string(connection_type: &ConnectionType, sql:&str) -> Result<Opt
 
     // 3. Handle the result from query_row
     Ok(result)
+}
+
+/// returns the first column of the first row to datetime, or none if no rows. Error on NULL or failed cast
+pub fn query_to_datetime(connection_type: &ConnectionType, sql:&str) -> Result<Option<DateTime<Utc>>, rusqlite::Error> {
+	let conn: &Connection =
+		match connection_type {
+			ConnectionType::Path(path) => {
+				if path.is_empty() {
+					&Connection::open_in_memory()?
+				} else {
+					&Connection::open(path)?
+				}
+			},
+			ConnectionType::Connection(conn) => conn
+		};
+
+	let result = conn.query_row(sql, [], |row| {
+		let value_ref = row.get_ref(0)?;
+
+		let converted_value: Result<Option<DateTime<Utc>>, rusqlite::Error> = match value_ref {
+			ValueRef::Null => Ok(None),
+			ValueRef::Integer(v) => match DateTime::from_timestamp_secs(v) {
+					Some(v) => Ok(Some(v)),
+					None => Err(rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, format!("Converting {} to DateTime<Utc> failed.", v).into())),
+				},
+			ValueRef::Text(v) => {
+				// Convert the byte slice to a UTF-8 string, then parse
+				let s = std::str::from_utf8(v)
+					.map_err(|e| rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e)))?;
+				let mut rfc3339_str = s.to_string();
+				//possible string values
+				if rfc3339_str.len() == 10 {
+					//yyyy-mm-dd
+					rfc3339_str.push_str(" 00:00:00Z");
+				} else {
+					//yyyy-mm-dd HH:mm:ss
+					rfc3339_str.push_str("Z");
+				}
+				let dt = DateTime::parse_from_rfc3339(&rfc3339_str).map_err(|e| rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e)))?.to_utc();
+				Ok(Some(dt))
+			},
+			ValueRef::Real(_) => {
+				Err(rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Real, "Conversion of float Julian day numbers to DateTime<Utc> is not supported.".into()))
+			},
+			ValueRef::Blob(_) => {
+				return Err(rusqlite::Error::InvalidColumnType(0, String::from("BLOB not an datetime"), rusqlite::types::Type::Blob));
+			},
+		};
+
+		converted_value
+	})?;
+
+	return Ok(result);
 }
 
 pub fn query_single_row_to_tuple<T>(connection_type: &ConnectionType, sql:&str) -> Result<Option<T>, rusqlite::Error> 
@@ -457,7 +511,7 @@ fn row_to_values(row: &rusqlite::Row<'_>, column_count: usize) -> Vec<Value> {
 mod tests {
 	use std::fs;
 
-	use chrono::{DateTime, Local, Timelike, Utc};
+	use chrono::{DateTime, Local, TimeZone, Timelike, Utc};
 
 	use crate::{db, db_nocomp, db_format_arg, db_format_arg_no_compression, sql::{dbfmt_t, DbFormatWrapper, DbFormatWrapperNoCompression, FormatAny, FormatAnyNoCompression}};
 
@@ -638,6 +692,14 @@ mod tests {
 		let sql = "SELECT 'string';";
 		let result = query_to_string(&ConnectionType::Path(String::new()), sql).unwrap();
 		let expected: Option<String> = Some(String::from("string"));
+		assert_eq!(result, expected);
+	}
+
+	#[test]
+	fn test_query_to_datetime() {
+		let sql = "SELECT datetime('2026-12-09 11:03:18');";
+		let result = query_to_datetime(&ConnectionType::Path("".into()), sql).unwrap();
+		let expected: Option<DateTime<Utc>> = Some(Utc.with_ymd_and_hms(2026, 12, 9, 11, 3, 18).unwrap());
 		assert_eq!(result, expected);
 	}
 
