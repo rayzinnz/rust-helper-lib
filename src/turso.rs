@@ -16,7 +16,7 @@ pub async fn get_connection(dbfilepath: &str) -> Result<Connection, turso::Error
 }
 
 /// returns the first column of the first row to i64, or turso::Error if no rows or non-integer.
-pub async fn query_to_i64(connection_type: &ConnectionType, sql:&str) -> Result<Option<i64>, turso::Error> {
+pub async fn query_to_i64(connection_type: &ConnectionType, sql:&str, no_rows_as_none:bool) -> Result<Option<i64>, turso::Error> {
 	let conn: &Connection =
 		match connection_type {
 			ConnectionType::Path(path) => {
@@ -48,13 +48,16 @@ pub async fn query_to_i64(connection_type: &ConnectionType, sql:&str) -> Result<
 			Value::Text(_) => Err(turso::Error::ConversionFailure(String::from("string returned, expect integer"))),
 			Value::Blob(_) => Err(turso::Error::ConversionFailure(String::from("blob returned, expect integer"))),
 		},
-		None => Err(turso::Error::QueryReturnedNoRows)
+		None => match no_rows_as_none {
+			true => Ok(None),
+			false => Err(turso::Error::QueryReturnedNoRows)
+		}
 	}
 
 }
 
 /// returns the first column of the first row to String, or None if NULL. turso::Error on no rows
-pub async fn query_to_string(connection_type: &ConnectionType, sql:&str) -> Result<Option<String>, turso::Error> {
+pub async fn query_to_string(connection_type: &ConnectionType, sql:&str, no_rows_as_none:bool) -> Result<Option<String>, turso::Error> {
 	let conn: &Connection =
 		match connection_type {
 			ConnectionType::Path(path) => {
@@ -82,12 +85,15 @@ pub async fn query_to_string(connection_type: &ConnectionType, sql:&str) -> Resu
 			Value::Text(v) => Ok(Some(v)),
 			Value::Blob(v) => Ok(Some(hex::encode(maybe_decompress_blob(v.as_slice())))),
 		},
-		None => Err(turso::Error::QueryReturnedNoRows)
+		None => match no_rows_as_none {
+			true => Ok(None),
+			false => Err(turso::Error::QueryReturnedNoRows)
+		}
 	}
 }
 
 /// returns the first column of the first row to chrono::Datetime<Utc>, or None if NULL. turso::Error on no rows
-pub async fn query_to_datetime(connection_type: &ConnectionType, sql:&str) -> Result<Option<DateTime<Utc>>, turso::Error> {
+pub async fn query_to_datetime(connection_type: &ConnectionType, sql:&str, no_rows_as_none:bool) -> Result<Option<DateTime<Utc>>, turso::Error> {
 	let conn: &Connection =
 		match connection_type {
 			ConnectionType::Path(path) => {
@@ -132,7 +138,10 @@ pub async fn query_to_datetime(connection_type: &ConnectionType, sql:&str) -> Re
 			Value::Real(_) => Err(turso::Error::ConversionFailure(format!("Conversion of float Julian day numbers to DateTime<Utc> is not supported."))),
 			_ => Err(turso::Error::ConversionFailure(format!("Converting to DateTime<Utc> failed."))),
 		},
-		None => Err(turso::Error::QueryReturnedNoRows)
+		None => match no_rows_as_none {
+			true => Ok(None),
+			false => Err(turso::Error::QueryReturnedNoRows)
+		}
 	}
 
 }
@@ -455,7 +464,7 @@ mod tests {
 	async fn test_query_to_i64() {
 		let dbfilepath = "./tests/resources/test.db";
 		let sql = "SELECT COUNT(*) FROM t;";
-		let result = query_to_i64(&ConnectionType::Path(dbfilepath.into()), sql).await.unwrap();
+		let result = query_to_i64(&ConnectionType::Path(dbfilepath.into()), sql, false).await.unwrap();
 		let expected: Option<i64> = Some(3);
 		assert_eq!(result, expected);
 	}
@@ -464,7 +473,7 @@ mod tests {
 	async fn test_query_to_i64_no_rows() {
 		let dbfilepath = "./tests/resources/test.db";
 		let sql = "SELECT c FROM t WHERE 1=2;";
-		let result = query_to_i64(&ConnectionType::Path(dbfilepath.into()), sql).await;
+		let result = query_to_i64(&ConnectionType::Path(dbfilepath.into()), sql, false).await;
 		assert!(matches!(result, Err(turso::Error::QueryReturnedNoRows)));
 	}
 
@@ -472,7 +481,7 @@ mod tests {
 	async fn test_query_to_i64_str() {
 		let dbfilepath = "./tests/resources/test.db";
 		let sql = "SELECT CAST(10 AS TEXT) AS c FROM t LIMIT 1;";
-		let result = query_to_i64(&ConnectionType::Path(dbfilepath.into()), sql).await;
+		let result = query_to_i64(&ConnectionType::Path(dbfilepath.into()), sql, false).await;
 		assert!(matches!(result, Err(turso::Error::ConversionFailure(_))));
 	}
 
@@ -480,7 +489,7 @@ mod tests {
 	async fn test_query_to_i64_null() {
 		let dbfilepath = "./tests/resources/test.db";
 		let sql = "SELECT NULL AS c FROM t LIMIT 1;";
-		let result = query_to_i64(&ConnectionType::Path(dbfilepath.into()), sql).await.unwrap();
+		let result = query_to_i64(&ConnectionType::Path(dbfilepath.into()), sql, false).await.unwrap();
 		let expected: Option<i64> = None;
 		assert_eq!(result, expected);
 	}
@@ -489,7 +498,7 @@ mod tests {
 	async fn test_query_to_string() {
 		let dbfilepath = "./tests/resources/test.db";
 		let sql = "SELECT 'string' FROM t LIMIT 1;";
-		let result = query_to_string(&ConnectionType::Path(dbfilepath.into()), sql).await.unwrap();
+		let result = query_to_string(&ConnectionType::Path(dbfilepath.into()), sql, false).await.unwrap();
 		let expected: Option<String> = Some(String::from("string"));
 		assert_eq!(result, expected);
 	}
@@ -498,7 +507,7 @@ mod tests {
 	async fn test_query_to_string_null() {
 		let dbfilepath = "./tests/resources/test.db";
 		let sql = "SELECT NULL FROM t LIMIT 1;";
-		let result = query_to_string(&ConnectionType::Path(dbfilepath.into()), sql).await.unwrap();
+		let result = query_to_string(&ConnectionType::Path(dbfilepath.into()), sql, false).await.unwrap();
 		let expected: Option<String> = None;
 		assert_eq!(result, expected);
 	}
@@ -507,7 +516,7 @@ mod tests {
 	async fn test_query_to_string_int() {
 		let dbfilepath = "./tests/resources/test.db";
 		let sql = "SELECT 67 FROM t LIMIT 1;";
-		let result = query_to_string(&ConnectionType::Path(dbfilepath.into()), sql).await.unwrap();
+		let result = query_to_string(&ConnectionType::Path(dbfilepath.into()), sql, false).await.unwrap();
 		let expected: Option<String> = Some(String::from("67"));
 		assert_eq!(result, expected);
 	}
@@ -516,7 +525,7 @@ mod tests {
 	async fn test_query_to_string_real() {
 		let dbfilepath = "./tests/resources/test.db";
 		let sql = "SELECT 3.14159 FROM t LIMIT 1;";
-		let result = query_to_string(&ConnectionType::Path(dbfilepath.into()), sql).await.unwrap();
+		let result = query_to_string(&ConnectionType::Path(dbfilepath.into()), sql, false).await.unwrap();
 		let expected: Option<String> = Some(String::from("3.14159"));
 		assert_eq!(result, expected);
 	}
@@ -525,7 +534,7 @@ mod tests {
 	async fn test_query_to_string_blob() {
 		let dbfilepath = "./tests/resources/test.db";
 		let sql = "SELECT x'ff00e767' FROM t LIMIT 1;";
-		let result = query_to_string(&ConnectionType::Path(dbfilepath.into()), sql).await.unwrap();
+		let result = query_to_string(&ConnectionType::Path(dbfilepath.into()), sql, false).await.unwrap();
 		let expected: Option<String> = Some(String::from("ff00e767"));
 		assert_eq!(result, expected);
 	}
@@ -533,7 +542,7 @@ mod tests {
 	#[tokio::test]
 	async fn test_query_to_string_inmemory() {
 		let sql = "SELECT 'string';";
-		let result = query_to_string(&ConnectionType::Path("".into()), sql).await.unwrap();
+		let result = query_to_string(&ConnectionType::Path("".into()), sql, false).await.unwrap();
 		let expected: Option<String> = Some(String::from("string"));
 		assert_eq!(result, expected);
 	}
@@ -541,14 +550,21 @@ mod tests {
 	#[tokio::test]
 	async fn test_query_to_string_no_rows() {
 		let sql = "SELECT 1 WHERE 1=2;";
-		let result = query_to_string(&ConnectionType::Path("".into()), sql).await;
+		let result = query_to_string(&ConnectionType::Path("".into()), sql, false).await;
 		assert!(matches!(result, Err(turso::Error::QueryReturnedNoRows)));
+	}
+
+	#[tokio::test]
+	async fn test_query_to_string_no_rows_as_none() {
+		let sql = "SELECT 1 WHERE 1=2;";
+		let result = query_to_string(&ConnectionType::Path("".into()), sql, true).await.unwrap();
+		assert_eq!(result, None);
 	}
 
 	#[tokio::test]
 	async fn test_query_to_datetime() {
 		let sql = "SELECT datetime('2026-12-09 11:03:18');";
-		let result = query_to_datetime(&ConnectionType::Path("".into()), sql).await.unwrap();
+		let result = query_to_datetime(&ConnectionType::Path("".into()), sql, false).await.unwrap();
 		let expected: Option<DateTime<Utc>> = Some(Utc.with_ymd_and_hms(2026, 12, 9, 11, 3, 18).unwrap());
 		assert_eq!(result, expected);
 	}
