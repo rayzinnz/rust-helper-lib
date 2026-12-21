@@ -266,6 +266,15 @@ where
         //return format!("{}datetime('{}')", comparison_prefix, s.format("%Y-%m-%d %H:%M:%S"));
     }
 
+    if let Some(v) = any_value.downcast_ref::<bool>() {
+        let bit = if *v {"1"} else {"0"};
+        return format!("{}{}", comparison_prefix, bit);
+    }
+    if let Some(v) = any_value.downcast_ref::<&bool>() {
+        let bit = if **v {"1"} else {"0"};
+        return format!("{}{}", comparison_prefix, bit);
+    }
+
     if let Some(v) = any_value.downcast_ref::<usize>() { return format!("{}{}", comparison_prefix, v); }
     if let Some(v) = any_value.downcast_ref::<i8>()   { return format!("{}{}", comparison_prefix, v); }
     if let Some(v) = any_value.downcast_ref::<i16>()  { return format!("{}{}", comparison_prefix, v); }
