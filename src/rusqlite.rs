@@ -362,6 +362,32 @@ pub fn execute_return_last_rowid(connection_type: &ConnectionType, sql:&str) -> 
 	Ok(conn.last_insert_rowid())
 }
 
+///execute sqls inside a transaction, and commit at end of statements, rolls back if doesn't commit successfully
+pub fn execute_sqls_tran(connection_type: &mut ConnectionType, sqls: &Vec<String>) -> Result<(), rusqlite::Error> 
+{
+	let conn: &mut Connection =
+		match connection_type {
+			ConnectionType::Path(path) => {
+				if path.is_empty() {
+					&mut Connection::open_in_memory()?
+				} else {
+					&mut Connection::open(path)?
+				}
+			},
+			ConnectionType::Connection(conn) => {
+				conn
+			}
+		};
+
+	let tx = conn.transaction()?;
+	for sql in sqls {
+		tx.execute_batch(sql)?;
+	}
+	tx.commit()?;
+
+	Ok(())
+}
+
 /// for getting compressed data with using query_to_tuples(), and default FromSql things.
 /// e.g. `let result = query_to_tuples::<(Option<i64>, MaybeDecompressed<Vec<u8>>)>(&dbpath, sql)?;`
 pub struct MaybeDecompressed<T>(pub T);
@@ -736,6 +762,16 @@ mod tests {
 			fs::remove_file(dbfilepath).unwrap();
 		}
 		assert_eq!(result, 2);
+	}
+
+	#[test]
+	fn test_execute_sqls_tran() {
+		let mut sqls:Vec<String> = Vec::new();
+		sqls.push("CREATE TABLE t(c);".to_string());
+		sqls.push("INSERT INTO t VALUES (2);".to_string());
+		sqls.push("DELETE FROM t;".to_string());
+		let result = execute_sqls_tran(&mut ConnectionType::Path(String::new()), &sqls).unwrap();
+		assert_eq!(result, ());
 	}
 
 	#[test]
