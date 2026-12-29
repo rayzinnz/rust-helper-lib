@@ -84,6 +84,10 @@ pub fn get_last_n_chars(s: &str, n: usize) -> String {
     s.chars().rev().take(n).collect::<String>().chars().rev().collect()
 }
 
+pub fn get_last_section_of_str(s: &str, delimiter: &str) -> String {
+    s.rsplit_once(delimiter).map_or(s, |(_, right)| right).to_string()
+}
+
 pub fn vec_u8_as_hex(data: &[u8], is_upper: bool, sep: &str) -> String {
     if sep.is_empty() && is_upper {
         data
@@ -155,6 +159,12 @@ mod tests {
     fn test_get_last_n_chars() {
         let input: &str = "The customer's order";
         assert_eq!(get_last_n_chars(&input, 3), "der");
+    }
+
+    #[test]
+    fn test_get_last_section_of_str() {
+        let input: &str = "abc::def::ghi";
+        assert_eq!(get_last_section_of_str(&input, "::"), "ghi");
     }
 
     #[test]
